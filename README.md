@@ -28,9 +28,9 @@ deploy into, and point `kubernetes` and `helm` at the cluster through the
 module's `cluster_name`, `cluster_endpoint` and
 `cluster_certificate_authority_data` outputs. The examples show the full setup:
 
-| Example | What it deploys |
-| --- | --- |
-| [`examples/mvp`](examples/mvp) | The cache and scheduler, plus two build workers. Every image it runs is public. |
+| Example                          | What it deploys                                                                           |
+| -------------------------------- | ----------------------------------------------------------------------------------------- |
+| [`examples/mvp`](examples/mvp)   | The cache and scheduler, plus two build workers. Every image it runs is public.           |
 | [`examples/full`](examples/full) | Adds the Web UI, self-service API, build event processing, the worker provisioner and S3. |
 
 To run one:
