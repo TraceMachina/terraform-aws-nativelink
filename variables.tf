@@ -2,13 +2,8 @@
 # Account / region
 # ─────────────────────────────────────────────────────────────────────────────
 
-variable "region" {
-  description = "AWS region, e.g. us-east-2, eu-west-1."
-  type        = string
-}
-
 variable "aws_profile" {
-  description = "Named AWS CLI profile for Terraform and for the `aws eks get-token` the kubernetes and helm providers run. Empty uses the default credential chain (environment, SSO session, instance role)."
+  description = "AWS CLI profile for the module's own `aws` calls (the volume cleanup on destroy) and the kubeconfig_command output. Set it to the profile your aws provider uses; empty uses the default credential chain."
   type        = string
   default     = ""
 }
@@ -356,15 +351,6 @@ variable "redis_memory_gbs" {
   description = "Memory request per Redis replica, in GiB. Redis maxmemory is set one GiB below this and the pod limit two above."
   type        = number
   default     = 6
-}
-
-variable "tags" {
-  description = "Tags applied to every created AWS resource (through the provider's default_tags)."
-  type        = map(string)
-  default = {
-    managed_by = "terraform"
-    stack      = "nativelink"
-  }
 }
 
 # ─────────────────────────────────────────────────────────────────────────────

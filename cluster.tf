@@ -115,6 +115,13 @@ module "eks" {
 
 data "aws_caller_identity" "current" {}
 
+# The region of the aws provider the caller passes in.
+data "aws_region" "current" {}
+
+locals {
+  region = data.aws_region.current.region
+}
+
 # ── EBS CSI driver ───────────────────────────────────────────────────────────
 
 resource "aws_iam_role" "ebs_csi" {
@@ -166,7 +173,7 @@ resource "kubernetes_storage_class" "gp3" {
 resource "terraform_data" "delete_volumes_on_destroy" {
   input = {
     cluster = "${var.name_prefix}-eks"
-    region  = var.region
+    region  = local.region
     profile = var.aws_profile
   }
 

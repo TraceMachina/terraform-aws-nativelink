@@ -8,9 +8,8 @@ terraform {
     }
     helm = {
       source = "hashicorp/helm"
-      # Pinned to 2.x: this module uses the `kubernetes { }` BLOCK syntax for
-      # provider auth. helm provider 3.x turned it into an attribute and would
-      # fail to parse this configuration.
+      # Pinned to 2.x: helm_release here uses `set { }` blocks, which helm
+      # provider 3.x replaced with a list attribute.
       version = "~> 2.17"
     }
     kubernetes = {

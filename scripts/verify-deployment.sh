@@ -8,7 +8,7 @@
 #
 # Requires KUBECONFIG to point at the cluster, or --context passed through
 # KUBECTL_ARGS. Optional env var for S3 write verification (tier "full"):
-#   S3_BUCKET=$(terraform output -json s3 | jq -r .bucket) ./scripts/verify-deployment.sh
+#   S3_BUCKET=$(terraform output -json s3 | jq -r .bucket) ../../scripts/verify-deployment.sh  # in examples/full
 
 set -uo pipefail
 

@@ -14,7 +14,7 @@
 locals {
   is_full = var.tier == "full"
 
-  bucket_name = var.s3_bucket_name != "" ? var.s3_bucket_name : "${var.name_prefix}-cas-${data.aws_caller_identity.current.account_id}-${var.region}"
+  bucket_name = var.s3_bucket_name != "" ? var.s3_bucket_name : "${var.name_prefix}-cas-${data.aws_caller_identity.current.account_id}-${local.region}"
 }
 
 resource "aws_s3_bucket" "cas" {

@@ -206,7 +206,7 @@ resource "helm_release" "cluster_autoscaler" {
   values = [yamlencode({
     fullnameOverride = "cluster-autoscaler"
     cloudProvider    = "aws"
-    awsRegion        = var.region
+    awsRegion        = local.region
     autoDiscovery    = { clusterName = module.eks.cluster_name }
     rbac = { serviceAccount = {
       name        = "cluster-autoscaler"

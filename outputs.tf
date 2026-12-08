@@ -3,9 +3,19 @@ output "cluster_name" {
   value       = module.eks.cluster_name
 }
 
+output "cluster_endpoint" {
+  description = "EKS API endpoint, for configuring the kubernetes and helm providers."
+  value       = module.eks.cluster_endpoint
+}
+
+output "cluster_certificate_authority_data" {
+  description = "Base64 cluster CA certificate, for configuring the kubernetes and helm providers."
+  value       = module.eks.cluster_certificate_authority_data
+}
+
 output "kubeconfig_command" {
   description = "Merge credentials for this EKS cluster into ~/.kube/config."
-  value       = "aws eks update-kubeconfig --region ${var.region} --name ${module.eks.cluster_name}${var.aws_profile != "" ? " --profile ${var.aws_profile}" : ""}"
+  value       = "aws eks update-kubeconfig --region ${local.region} --name ${module.eks.cluster_name}${var.aws_profile != "" ? " --profile ${var.aws_profile}" : ""}"
 }
 
 output "vpc_id" {

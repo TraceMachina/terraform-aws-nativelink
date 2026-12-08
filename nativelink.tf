@@ -103,9 +103,8 @@ locals {
 
   # ── Ingress hostnames ─────────────────────────────────────────────────────
   #
-  # An NLB has a DNS name, not a fixed IP, so there is no sslip.io fallback as
-  # on AKS: ingress needs ingress_domain, with *.<domain> pointing at the NLB
-  # (route53_zone_id makes that record here).
+  # An NLB has a DNS name, not a fixed IP, so ingress needs ingress_domain,
+  # with *.<domain> pointing at the NLB (route53_zone_id makes that record).
   ingress_lb_hostname = try(
     data.kubernetes_service.ingress_nginx[0].status[0].load_balancer[0].ingress[0].hostname,
     "",
@@ -181,7 +180,7 @@ locals {
     oauth2_cookie_secret     = var.oauth2.cookie_secret != "" ? var.oauth2.cookie_secret : try(random_password.oauth2_cookie[0].result, "")
 
     cas_role_arn             = try(aws_iam_role.cas[0].arn, "")
-    aws_region               = var.region
+    aws_region               = local.region
     s3_bucket                = try(aws_s3_bucket.cas[0].id, "")
     store_shards             = var.object_store_shards
     pull_secret_name         = try(kubernetes_secret.license_pull[0].metadata[0].name, "")
