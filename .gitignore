@@ -1,0 +1,25 @@
+# Provider binaries downloaded by `terraform init`.
+.terraform/
+.DS_Store
+
+# State can hold generated database passwords and encryption keys in
+# plaintext — use an encrypted remote backend such as S3, and never commit
+# local state.
+*.tfstate
+*.tfstate.*
+.terraform.tfstate.lock.info
+
+# Real variable values and credentials. Only the *.example files are tracked.
+*.tfvars
+!*.tfvars.example
+
+crash.log
+
+# Saved plan files embed the full variable set AND a state snapshot, so they
+# carry nativelink_license_token verbatim. They are ZIP archives, so grepping
+# one for a secret finds nothing — the contents are deflate-compressed.
+*.tfplan
+plan.out
+
+# Apply/destroy transcripts.
+*.log

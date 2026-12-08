@@ -1,0 +1,4 @@
+# Set by the Terraform helm_release; there are no useful defaults.
+email: ""
+server: "https://acme-v02.api.letsencrypt.org/directory"
+ingressClass: "nginx"

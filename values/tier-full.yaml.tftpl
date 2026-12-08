@@ -1,0 +1,597 @@
+# NativeLink chart 1.8.4 (appVersion v1.9.3): full-feature deployment on EKS.
+#
+# Everything in tier "mvp" plus the on-prem Web UI, self-service API, BEP ETL,
+# Redis / Postgres / MongoDB, S3 as the durable CAS backend,
+# and the chart's optional feature surface: OTel, dedup, existence cache,
+# origin events, bb-browser, historical resource hints, persistent workers, the
+# worker provisioner, HPAs, ServiceMonitors and ingress.
+#
+# OBJECT STORAGE: cas.cloudProvider "aws" is native to the chart. CAS and
+# worker pods reach the bucket keylessly through IRSA: the nativelink
+# ServiceAccount carries the role ARN, and EKS injects a web identity token
+# into every pod that runs under it. No access key enters the cluster.
+#
+# Rendered by Terraform from values/tier-full.yaml.tftpl.
+
+image:
+  repository: ghcr.io/tracemachina/nativelink
+  tag: "${nativelink_image_tag}"
+
+gatedImages:
+  registry: helm.nativelink.dev
+  pullSecret: ${pull_secret_name}
+
+serviceAccount:
+  create: true
+  name: "nativelink"
+  automount: true
+  annotations:
+    eks.amazonaws.com/role-arn: "${cas_role_arn}"
+
+# No externalCaCertsSecretName: the chart's bundled ca-certs Secret holds the
+# Amazon roots S3 presents.
+
+initWaitImage: "docker.io/busybox:1.36"
+
+internalMetricsEndpoint: true
+enableGrafanaDashboard: ${feature_monitoring}
+
+# ── OpenTelemetry ───────────────────────────────────────────────────────────
+otelCollector:
+  enabled: ${feature_monitoring}
+  image: "docker.io/otel/opentelemetry-collector-contrib:0.105.0"
+  replicaCount: 1
+  otlpGrpcPort: 4317
+  prometheusPort: 8889
+  metricNamespace: "nativelink"
+  serviceMonitor:
+    enabled: ${feature_monitoring}
+    scrapeInterval: 30s
+  nodeSelector:
+    nativelink.com/pool: system
+    kubernetes.io/os: linux
+
+cas:
+  replicaCount: ${cas_replicas}
+  logLevel: info
+  podLabels: {}
+
+  cloudProvider: "aws"
+  aws:
+    region: "${aws_region}"
+    s3Bucket: "${s3_bucket}"
+    s3StoreNumShards: ${store_shards}
+    # Empty: credentials come from IRSA, not a static key Secret.
+    credentialsSecret: ""
+
+  resources:
+    limits:
+      cpu: "2"
+      memory: 4Gi
+      ephemeral-storage: ${cas_ephemeral_limit}Gi
+    requests:
+      cpu: "1"
+      memory: 2Gi
+      ephemeral-storage: ${cas_ephemeral_request}Gi
+
+  podAnnotations: {}
+
+  # A ReadWriteOnce managed disk cannot be shared across replicas, so the CAS
+  # filesystem PVC and horizontal scaling are mutually exclusive.
+  persistentVolume:
+    enabled: ${cas_pvc_enabled}
+%{ if cas_pvc_enabled ~}
+    size: ${cas_pvc_size}Gi
+    storageClass: "${storage_class_name}"
+%{ endif ~}
+
+  eviction:
+    acMemoryMaxBytes: "100mb"
+    acMemoryEvictBytes: "20mb"
+    acMemoryMaxCount: 150000
+    casMemoryMaxBytes: "1gb"
+    casMemoryEvictBytes: "200mb"
+    casMemoryMaxCount: 100000
+    casMemoryMaxBlobBytes: "16mb"
+    casFsUpperMaxBytes: "${cas_fs_upper}gb"
+    casFsUpperEvictBytes: "${cas_fs_upper_evict}gb"
+    casFsMaxConcurrentWrites: 50
+
+  maxDecodingMessageSize: "64mb"
+
+  redis:
+    enabled: true
+    mode: sentinel
+    waitImage: "docker.io/busybox:1.36"
+
+  # Write-through cache: every small blob is stored in Redis for fast reads AND
+  # written through to S3 so Redis eviction never loses blobs.
+  smallBlobTier: cache
+  lowerStoreSizeThresholdBytes: "4M"
+
+  # ── Dedup + existence cache ───────────────────────────────────────────────
+  dedup:
+    enabled: ${feature_dedup}
+    sizePartitionThreshold: "4M"
+    minSize: "1M"
+    normalSize: "8M"
+    maxSize: "16M"
+    maxConcurrentFetchPerGet: 8
+    compression: true
+    indexMemoryMaxBytes: "256mb"
+    indexMemoryEvictBytes: "64mb"
+    maxRetryBufferPerRequest: "16mb"
+    considerExpiredAfterS: 1382400
+
+  existenceCache:
+    enabled: ${feature_dedup}
+    maxCount: 10000000
+    maxSeconds: 1800
+
+  bep:
+    enabled: true
+    redisChannel: "BEP"
+    # MUST stay empty so CAS and the BEP ETL read/write the same stream keys.
+    redisKeyPrefix: ""
+    keyTtlSeconds: 14400
+    identity: "off"
+    sendUserIdentity: false
+    maxDecodingMessageSize: "64mb"
+
+  # Per-request origin events. sendUserIdentity stays false so the chart does
+  # not place an extra gRPC auth proxy sidecar on the CAS ByteStream data path.
+  originEvents:
+    enabled: ${feature_hints}
+    redisChannel: "ORIGIN_EVENT"
+    keyTtlSeconds: 86400
+    sendUserIdentity: false
+
+  bbbrowser:
+    enabled: ${feature_bbbrowser}
+
+  serviceMonitor:
+    enabled: ${feature_monitoring}
+
+  service:
+    type: ${cas_service_type}
+    grpcPort: 50051
+%{ if cas_service_annotations != "" ~}
+    annotations:
+${cas_service_annotations}
+%{ endif ~}
+
+  rbe:
+    enabled: true
+    service:
+      type: ClusterIP
+      grpcPort: 50052
+    defaultCpuCount: "1000"
+    maxActionExecutingTimeoutS: 3900
+    clientActionTimeoutS: 300
+    maxJobRetries: 5
+    retainCompletedForS: 120
+
+    historicalResources:
+      enabled: ${feature_hints}
+      refreshIntervalS: 30
+      cpuPropertyName: cpu_count
+      memoryPropertyName: memory_kb
+      hints: []
+      sync:
+        enabled: ${feature_hints_sync}
+        image: "docker.io/curlimages/curl:8.10.1"
+        intervalS: 60
+        numBuilds: 100
+
+    persistentWorkers:
+      enabled: ${feature_persistent_workers}
+
+  hpa:
+    enabled: ${feature_cas_hpa}
+    minReplicas: ${cas_replicas}
+    maxReplicas: ${cas_max_replicas}
+    targetCPUUtilizationPercentage: 85
+    scaleDownStabilizationWindowSeconds: 150
+
+  nodeSelector:
+    nativelink.com/pool: system
+    kubernetes.io/arch: amd64
+    kubernetes.io/os: linux
+
+workers:
+  casFsMaxBytes: 20G
+  maxActionTimeout: ${max_action_timeout}
+  maxInflightTasks: ${worker_max_inflight}
+
+  grpc:
+    connectionsPerEndpoint: 5
+    rpcTimeoutS: 1200
+
+  podMonitor:
+    enabled: ${feature_monitoring}
+    scrapeInterval: 30s
+
+%{ if worker_mode == "static" ~}
+  specs:
+    - name: worker-1
+      initImage: ghcr.io/tracemachina/nativelink-worker-init
+      initImageTag: "${worker_init_tag}"
+      replicas: ${worker_replicas}
+      podImage: "${worker_image}"
+      imagePullPolicy: IfNotPresent
+      logLevel: info
+      maxInflightTasks: ${worker_max_inflight}
+      podLabels: {}
+
+      nodeSelector:
+        nativelink.com/pool: worker
+        kubernetes.io/arch: amd64
+        kubernetes.io/os: linux
+
+      preferSpot: false
+      tolerations: []
+
+      podSecurityContext:
+        allowPrivilegeEscalation: false
+        privileged: false
+        readOnlyRootFilesystem: false
+        runAsNonRoot: false
+        runAsGroup: 0
+        runAsUser: 0
+        seccompProfile:
+          type: RuntimeDefault
+        capabilities:
+          drop:
+            - ALL
+
+      resources:
+        requests:
+          cpu: "${worker_cpu_request}"
+          memory: ${worker_memory_request}Gi
+          ephemeral-storage: ${worker_ephemeral}Gi
+        limits:
+          cpu: "${worker_cpu_limit}"
+          memory: ${worker_memory_limit}Gi
+          ephemeral-storage: ${worker_ephemeral_limit}Gi
+
+      configMapName: default-worker-config
+
+      platformProperties:
+        osFamily: "Linux"
+        containerImage: "${worker_image}"
+        cpuCount: ${worker_cpu_count}
+        cpuArch: ""
+        memoryKb: ${worker_memory_kb}
+        gpuCount: 0
+        ISA: "x86-64"
+
+      volumes:
+        - emptyDir: {}
+          name: work-volume
+      volumeMounts:
+        - mountPath: /tmp/nativelink
+          name: work-volume
+
+      hpa:
+        enabled: ${feature_worker_hpa}
+%{ if feature_worker_hpa ~}
+        minReplicas: ${worker_replicas}
+        maxReplicas: ${worker_max_replicas}
+        targetCPUUtilizationPercentage: 80
+%{ endif ~}
+
+  workerProvisioner:
+    enabled: false
+%{ else ~}
+  specs: []
+
+  workerProvisioner:
+    enabled: true
+    mode: ${provisioner_mode}
+    clusterType: "EKS"
+    initImage: ghcr.io/tracemachina/nativelink-worker-init
+    initImageTag: "${worker_init_tag}"
+    enableMaxInflightTasks: true
+    defaultMaxInFlight: ${worker_max_inflight}
+    decideIntervalS: 10
+    abandonedDemandAfterSecs: 900
+    postgresDatabase: provisioner
+    logLevel: info
+
+    nodeSelector:
+      nativelink.com/pool: system
+      kubernetes.io/arch: amd64
+      kubernetes.io/os: linux
+
+    podSecurityContext:
+      capabilities:
+        drop:
+          - ALL
+      readOnlyRootFilesystem: true
+      runAsNonRoot: true
+      runAsUser: 1000
+
+    defaults:
+      idleAfterSecs: 300
+      maxCreatesPerTick: 50
+      maxDrainsPerTick: 25
+      failureBackoffSecs: 300
+
+    podTemplates:
+      build:
+        configMapName: default-worker-config
+        serviceAccountName: nativelink
+        nodeSelector:
+          nativelink.com/pool: worker
+          kubernetes.io/arch: amd64
+          kubernetes.io/os: linux
+        resources:
+          requests:
+            cpu: "${worker_cpu_request}"
+            memory: ${worker_memory_request}Gi
+            ephemeral-storage: ${worker_ephemeral}Gi
+          limits:
+            cpu: "${worker_cpu_limit}"
+            memory: ${worker_memory_limit}Gi
+            ephemeral-storage: ${worker_ephemeral_limit}Gi
+        securityContext:
+          allowPrivilegeEscalation: false
+          privileged: false
+          readOnlyRootFilesystem: false
+          runAsGroup: 0
+          runAsNonRoot: false
+          runAsUser: 0
+          seccompProfile:
+            type: RuntimeDefault
+        terminationGracePeriodSeconds: 300
+        volumes:
+          - emptyDir: {}
+            name: work-volume
+        volumeMounts:
+          - mountPath: /tmp/nativelink
+            name: work-volume
+
+    pools:
+      - id: build
+        imageFromDemand: true
+        maxInflightTasks: ${worker_max_inflight}
+        minWorkers: ${provisioner_min_workers}
+        maxWorkers: ${provisioner_max_workers}
+        provides:
+          OSFamily: Linux
+          ISA: x86-64
+          container-image: ''
+          cpu_count: ${worker_cpu_request}
+          gpu_count: 0
+          memory_kb: ${worker_memory_kb}
+        advertises:
+          OSFamily: Linux
+          ISA: x86-64
+          container-image: ''
+          cpu_count: ${worker_cpu_count}
+          gpu_count: 0
+          memory_kb: ${worker_memory_kb}
+%{ endif ~}
+
+# ── On-prem Web UI + self-service API + BEP ETL ─────────────────────────────
+webOnPrem:
+  enabled: true
+
+  ui:
+    replicaCount: 2
+    apiUri: ""
+    wsUri: ""
+    service:
+      type: ${ui_service_type}
+      port: 80
+%{ if ui_service_annotations != "" ~}
+      annotations:
+${ui_service_annotations}
+%{ endif ~}
+    ingress:
+      enabled: ${feature_ingress}
+%{ if feature_ingress ~}
+      className: "nginx"
+%{ if ingress_acme_issuer != "" ~}
+      annotations:
+        cert-manager.io/cluster-issuer: "${ingress_acme_issuer}"
+%{ endif ~}
+      hosts:
+        - host: ${ui_host}
+          paths:
+            - path: /
+              pathType: Prefix
+%{ if ingress_tls_secret != "" ~}
+      tls:
+        - hosts: [${ui_host}]
+          secretName: ${ui_tls_secret}
+%{ endif ~}
+%{ endif ~}
+    nodeSelector:
+      nativelink.com/pool: system
+      kubernetes.io/os: linux
+
+  oauth2:
+    enabled: ${feature_oauth2}
+%{ if feature_oauth2 ~}
+    identityProvider: "${oauth2_provider}"
+    clientId: "${oauth2_client_id}"
+    clientSecret: "${oauth2_client_secret}"
+    cookieSecret: "${oauth2_cookie_secret}"
+    oidcIssuerUrl: "${oauth2_issuer_url}"
+    redirectUrlBase: "${oauth2_redirect_url_base}"
+%{ if oauth2_user_claim != "" ~}
+    userClaim: "${oauth2_user_claim}"
+%{ endif ~}
+    cookieStorage: redis
+%{ endif ~}
+
+  selfServiceApi:
+    enabled: true
+    replicaCount: 2
+    authSidecar:
+      image:
+        repository: docker.io/nginxinc/nginx-unprivileged
+    accountId: "onprem"
+    extraEnvFromSecret: ${api_secret_name} # APP_ENC_KEY
+    nldb:
+      enabled: false
+    dbInit:
+      enabled: true
+      # In-cluster Bitnami Postgres serves plaintext.
+      sslMode: "disable"
+    seedAccount:
+      enabled: true
+      name: "On-Prem"
+    seedClaim:
+      enabled: true
+      id: "onprem-default"
+      contactEmail: "admin"
+    casDownloads:
+      endpoint: "grpc://${cas_service_name}:50051"
+      instanceName: ""
+    fleet:
+      enabled: true
+      # Clear cloud identity annotations on the API's dedicated ServiceAccount:
+      # the API does not talk to S3, so it does not need the CAS IAM role.
+      serviceAccountAnnotations: {}
+    nodeSelector:
+      nativelink.com/pool: system
+      kubernetes.io/os: linux
+
+  bepEtl:
+    enabled: true
+    postgresSchema: "nativelink"
+    postgresSslMode: "disable"
+    redis:
+      channel: "BEP"
+      mode: "sentinel"
+    probes:
+      enabled: false
+    nodeSelector:
+      nativelink.com/pool: system
+      kubernetes.io/os: linux
+
+# ── In-cluster data stores ──────────────────────────────────────────────────
+redis:
+  enabled: true
+  architecture: replication
+  auth:
+    enabled: false
+    sentinel: false
+  metrics:
+    enabled: ${feature_monitoring}
+    image:
+      repository: bitnamilegacy/redis-exporter
+    serviceMonitor:
+      enabled: ${feature_monitoring}
+  networkPolicy:
+    enabled: false
+  replica:
+    replicaCount: ${redis_replicas}
+    extraFlags:
+      - --maxmemory-policy allkeys-lru
+      - --databases 10
+      - --maxmemory ${redis_maxmemory}gb
+    resources:
+      requests:
+        cpu: 500m
+        memory: ${redis_memory_request}Gi
+      limits:
+        cpu: 2
+        memory: ${redis_memory_limit}Gi
+    persistence:
+      enabled: true
+      size: 50Gi
+      storageClass: "${storage_class_name}"
+    nodeSelector:
+      nativelink.com/pool: system
+      kubernetes.io/os: linux
+  sentinel:
+    enabled: true
+    quorum: 2
+    masterSet: mymaster
+    downAfterMilliseconds: 5000
+    failoverTimeout: 18000
+
+postgresql:
+  enabled: true
+  image:
+    repository: bitnamilegacy/postgresql
+  architecture: standalone
+  auth:
+    # Existing Secret owned by Terraform so passwords never drift across Helm
+    # upgrades.
+    existingSecret: "${postgres_existing_secret}"
+    username: "${postgres_user}"
+    database: nativelink
+  primary:
+    resourcesPreset: "none"
+    resources:
+      requests:
+        cpu: 500m
+        memory: 1Gi
+      limits:
+        cpu: 2
+        memory: 4Gi
+    persistence:
+      enabled: true
+      size: 50Gi
+      storageClass: "${storage_class_name}"
+    nodeSelector:
+      nativelink.com/pool: system
+      kubernetes.io/os: linux
+
+mongodb:
+  enabled: true
+  image:
+    repository: bitnamilegacy/mongodb
+  architecture: standalone
+  auth:
+    enabled: true
+    rootUser: root
+  persistence:
+    enabled: true
+    size: 50Gi
+    storageClass: "${storage_class_name}"
+  nodeSelector:
+    nativelink.com/pool: system
+    kubernetes.io/os: linux
+
+# gRPC ingress for the CAS and the BEP endpoint.
+ingress:
+  enabled: ${feature_ingress}
+%{ if feature_ingress ~}
+  className: "nginx"
+  annotations:
+%{ if ingress_acme_issuer != "" ~}
+    cert-manager.io/cluster-issuer: "${ingress_acme_issuer}"
+%{ endif ~}
+    nginx.ingress.kubernetes.io/backend-protocol: GRPC
+    nginx.ingress.kubernetes.io/proxy-body-size: "0"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "10"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+  hosts:
+    - host: ${cas_host}
+      paths:
+        - path: /
+          pathType: Prefix
+          service: cas
+          portName: grpc
+    - host: ${bes_host}
+      paths:
+        - path: /
+          pathType: Prefix
+          service: cas
+          portName: bep
+%{ if ingress_tls_secret != "" ~}
+  tls:
+    - hosts: [${cas_host}, ${bes_host}]
+      secretName: ${ingress_tls_secret}
+%{ endif ~}
+%{ endif ~}
+
+tests:
+  containerImage: "${worker_image}"
+  env: []

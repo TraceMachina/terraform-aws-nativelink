@@ -1,0 +1,49 @@
+# Tier 1 — minimum viable pool on EKS.
+#
+# CAS + RBE scheduler on the system node group, two build workers pinned one
+# per node. Filesystem CAS on an EBS gp3 PVC. Every image this tier runs is
+# public.
+#
+#   cp examples/mvp.tfvars.example mvp.tfvars
+#   aws sso login --profile <profile>        # or any other AWS credentials
+#   export TF_VAR_nativelink_license_token="..."
+#   terraform init
+#   terraform apply -var-file=mvp.tfvars
+
+region = "us-east-2"
+# aws_profile = "my-profile"
+
+tier = "mvp"
+
+# Narrow this to your office or VPN egress before anything real runs here. It
+# governs the public EKS API endpoint.
+api_allowed_cidrs = ["203.0.113.0/24"]
+
+# ── Node groups ─────────────────────────────────────────────────────────────
+# Use x86_64 instance types. Do NOT switch to Graviton: NativeLink's published
+# worker images are amd64-only.
+system_pool = {
+  instance_type = "m6i.xlarge" # 4 vCPU, 16 GiB RAM
+  size          = 1
+  disk_gbs      = 100
+}
+
+worker_pool = {
+  instance_type = "m6id.2xlarge" # 8 vCPU, 32 GiB RAM, 474 GB NVMe
+  size          = 2
+  autoscaling   = false
+  min_count     = 0
+  max_count     = 2
+  disk_gbs      = 100
+  local_nvme    = true
+  spot          = false
+}
+
+# Replace with an image carrying your actual toolchain. Whatever you put here
+# must match what your build client's container-image property names byte for
+# byte, or the scheduler will never match an action to these workers.
+worker_image = "docker.io/buildpack-deps:bookworm"
+
+# Internal NLB in front of the CAS: reachable from the VPC and anything routed
+# into it (peering, Transit Gateway, VPN), not from the internet.
+cas_load_balancer = "internal"

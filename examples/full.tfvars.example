@@ -1,0 +1,66 @@
+# Tier 2 — scaled deployment: Web UI + S3 on EKS.
+#
+# Everything in tier 1, plus the on-prem dashboard, self-service API, BEP ETL,
+# Redis / Postgres / MongoDB, the worker provisioner, and S3 as the durable CAS
+# backend (reached keylessly through IRSA).
+#
+#   cp examples/full.tfvars.example full.tfvars
+#   aws sso login --profile <profile>        # or any other AWS credentials
+#   export TF_VAR_nativelink_license_token="..."
+#   terraform init
+#   terraform apply -var-file=full.tfvars
+
+region = "us-east-2"
+# aws_profile = "my-profile"
+
+tier        = "full"
+name_prefix = "nativelink"
+
+api_allowed_cidrs = ["203.0.113.0/24"]
+
+# One NAT gateway per zone survives a zone outage; one for the VPC is cheaper.
+single_nat_gateway = false
+
+# Extra cluster admins beyond whoever runs the first apply.
+# admin_principal_arns = ["arn:aws:iam::123456789012:role/platform-admins"]
+
+# ── Node groups ─────────────────────────────────────────────────────────────
+# Larger than tier 1: carries Redis (2 x 6 GiB), Postgres, MongoDB, the UI,
+# self-service API, BEP ETL, worker provisioner, Prometheus and ingress-nginx.
+system_pool = {
+  instance_type = "m6i.2xlarge" # 8 vCPU, 32 GiB RAM
+  size          = 3
+  disk_gbs      = 150
+}
+
+# The worker provisioner creates worker pods from queue demand; the cluster
+# autoscaler adds nodes for them, from zero.
+worker_pool = {
+  instance_type = "m6id.2xlarge" # 8 vCPU, 32 GiB RAM, 474 GB NVMe
+  size          = 2
+  autoscaling   = true
+  min_count     = 0
+  max_count     = 4
+  disk_gbs      = 100
+  local_nvme    = true
+  spot          = false
+}
+
+worker_image = "docker.io/buildpack-deps:bookworm"
+
+# ── S3 ──────────────────────────────────────────────────────────────────────
+# Empty derives "<name_prefix>-cas-<account id>-<region>".
+# s3_bucket_name = "myorg-nativelink-cas"
+# s3_kms_key_arn = "arn:aws:kms:us-east-2:123456789012:key/..."
+s3_object_expiry_days = 30
+
+# ── Exposure ────────────────────────────────────────────────────────────────
+cas_load_balancer = "internal"
+# The UI ships no authentication of its own unless oauth2 is configured. Keep
+# it internal unless you put an identity proxy (or oauth2) in front.
+ui_load_balancer = "internal"
+
+# Ingress needs a domain: an NLB has a DNS name, not a fixed IP.
+# ingress_domain  = "nl.example.com"
+# route53_zone_id = "Z0123456789ABCDEFGHIJ"   # creates *.nl.example.com
+# ingress_acme_email = "platform@example.com"  # Let's Encrypt via cert-manager

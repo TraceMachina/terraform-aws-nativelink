@@ -1,0 +1,189 @@
+# NativeLink chart 1.8.4 (appVersion v1.9.3): minimum viable pool on EKS.
+#
+# CAS + RBE scheduler on the system node pool, ${worker_replicas} build workers
+# pinned one-per-node across the worker pool. Filesystem store on an EBS gp3
+# PVC; no Redis, no S3, no UI. Every image here is
+# public, so no image pull secret is needed (the chart artifact itself is still
+# license-gated unless installed from a local chart path).
+#
+# Rendered by Terraform from values/tier-mvp.yaml.tftpl.
+
+image:
+  repository: ghcr.io/tracemachina/nativelink
+  tag: "" # defaults to the chart appVersion (v1.9.3)
+
+# No gated images in this tier. The chart's default pull Secret name makes its
+# live-cluster check demand that Secret exist, and puts it on the CAS pod.
+gatedImages:
+  pullSecret: ""
+
+serviceAccount:
+  create: true
+  name: "nativelink"
+  automount: true
+  # Clear the chart's EKS role-arn placeholder annotation.
+  annotations: {}
+
+cas:
+  replicaCount: 1
+  logLevel: info
+
+  # Local disk only. Multi-replica CAS needs Redis plus S3 —
+  # that is what tier "full" builds.
+  cloudProvider: "filesystem"
+
+  resources:
+    limits:
+      cpu: "2"
+      memory: 4Gi
+    requests:
+      cpu: "1"
+      memory: 2Gi
+
+  # Karpenter/cluster-autoscaler hints from the chart default do not apply here.
+  podAnnotations: {}
+
+  persistentVolume:
+    enabled: true
+    size: ${cas_pvc_size}Gi
+    storageClass: "${storage_class_name}"
+
+  # One volume backs the AC slow store and both CAS filesystem tiers. Size
+  # eviction budgets below the volume so it evicts instead of filling disk.
+  eviction:
+    acMemoryMaxBytes: "100mb"
+    acMemoryEvictBytes: "20mb"
+    acMemoryMaxCount: 150000
+    acFsMaxBytes: "2gb"
+    acFsEvictBytes: "500mb"
+    casMemoryMaxBytes: "1gb"
+    casMemoryEvictBytes: "200mb"
+    casMemoryMaxCount: 100000
+    casMemoryMaxBlobBytes: "16mb"
+    casFsUpperMaxBytes: "${cas_fs_upper}gb"
+    casFsUpperEvictBytes: "${cas_fs_upper_evict}gb"
+    casFsMaxConcurrentWrites: 50
+    casFsLowerMaxBytes: "${cas_fs_lower}gb"
+    casFsLowerEvictBytes: "${cas_fs_lower_evict}gb"
+
+  # A worker uploads a test's whole stdout/stderr as one ByteStream message, so
+  # anything past tonic's 4MiB default fails the action on every retry.
+  maxDecodingMessageSize: "64mb"
+
+  service:
+    type: ${cas_service_type}
+    grpcPort: 50051
+%{ if cas_service_annotations != "" ~}
+    annotations:
+${cas_service_annotations}
+%{ endif ~}
+
+  rbe:
+    enabled: true
+    service:
+      type: ClusterIP
+      grpcPort: 50052
+    defaultCpuCount: "1000"
+    # Must stay above workers.maxActionTimeout so a legitimately long action is
+    # not re-queued out from under a healthy worker.
+    maxActionExecutingTimeoutS: 3900
+
+  nodeSelector:
+    nativelink.com/pool: system
+    kubernetes.io/arch: amd64
+    kubernetes.io/os: linux
+
+workers:
+  casFsMaxBytes: 20G
+  maxActionTimeout: 3600
+  maxInflightTasks: ${worker_max_inflight}
+
+  grpc:
+    connectionsPerEndpoint: 5
+    rpcTimeoutS: 1200
+
+  specs:
+    - name: worker-1
+      initImage: ghcr.io/tracemachina/nativelink-worker-init
+      initImageTag: ""
+      replicas: ${worker_replicas}
+      podImage: "${worker_image}"
+      imagePullPolicy: IfNotPresent
+      logLevel: info
+      maxInflightTasks: ${worker_max_inflight}
+      podLabels: {}
+
+      nodeSelector:
+        nativelink.com/pool: worker
+        kubernetes.io/arch: amd64
+        kubernetes.io/os: linux
+
+      preferSpot: false
+      tolerations: []
+
+      podSecurityContext:
+        allowPrivilegeEscalation: false
+        privileged: false
+        readOnlyRootFilesystem: false
+        runAsNonRoot: false
+        runAsGroup: 0
+        runAsUser: 0
+        seccompProfile:
+          type: RuntimeDefault
+        capabilities:
+          drop:
+            - ALL
+
+      resources:
+        requests:
+          cpu: "${worker_cpu_request}"
+          memory: ${worker_memory_request}Gi
+          ephemeral-storage: ${worker_ephemeral}Gi
+        limits:
+          cpu: "${worker_cpu_limit}"
+          memory: ${worker_memory_limit}Gi
+          ephemeral-storage: ${worker_ephemeral_limit}Gi
+
+      configMapName: default-worker-config
+
+      platformProperties:
+        osFamily: "Linux"
+        containerImage: "${worker_image}"
+        # 1000 == one core, matching cas.rbe.defaultCpuCount.
+        cpuCount: ${worker_cpu_count}
+        cpuArch: ""
+        memoryKb: ${worker_memory_kb}
+        gpuCount: 0
+        ISA: "x86-64"
+
+      volumes:
+        - emptyDir: {}
+          name: work-volume
+      volumeMounts:
+        - mountPath: /tmp/nativelink
+          name: work-volume
+
+      hpa:
+        enabled: false
+
+  workerProvisioner:
+    enabled: false
+
+redis:
+  enabled: false
+
+postgresql:
+  enabled: false
+
+mongodb:
+  enabled: false
+
+webOnPrem:
+  enabled: false
+
+ingress:
+  enabled: false
+
+tests:
+  containerImage: "${worker_image}"
+  env: []

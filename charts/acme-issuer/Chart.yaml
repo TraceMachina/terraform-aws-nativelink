@@ -1,0 +1,5 @@
+apiVersion: v2
+name: acme-issuer
+description: A ClusterIssuer for the ingress hosts, applied after cert-manager's CRDs exist.
+type: application
+version: 0.1.0
