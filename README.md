@@ -87,6 +87,12 @@ scratch sizes are derived from the instance type.
 **Tier `full` workers take their image from each action.** Clients must send
 the `container-image` platform property; the `bazel_flags` output includes it.
 
+## Contributing
+
+This repository is a read-only mirror, published from NativeLink's own source
+tree on each release. Pull requests here can't be merged, since the next sync
+would overwrite them. To report a problem or suggest a change, open an issue.
+
 ## License
 
 Apache 2.0. See [LICENSE](LICENSE). The NativeLink Enterprise chart and images
