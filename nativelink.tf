@@ -52,8 +52,18 @@ locals {
     )
   }
 
-  cas_lb_annotations = join("\n", [for k, v in local.lb_annotations[var.cas_load_balancer] : format("      %s: %q", k, v)])
-  ui_lb_annotations  = join("\n", [for k, v in local.lb_annotations[var.ui_load_balancer] : format("        %s: %q", k, v)])
+  # A public load balancer takes clients from api_allowed_cidrs only.
+  source_ranges_annotation = { "service.beta.kubernetes.io/load-balancer-source-ranges" = join(",", var.api_allowed_cidrs) }
+
+  ui_lb_annotations = join("\n", [for k, v in merge(
+    local.lb_annotations[var.ui_load_balancer],
+    var.ui_load_balancer == "public" ? local.source_ranges_annotation : {},
+  ) : format("        %s: %q", k, v)])
+
+  # The chart's CAS Service also carries the worker API, metrics and admin
+  # ports, so it stays ClusterIP and this module's own Service exposes only
+  # gRPC and BEP.
+  cas_lb_service_name = "${local.cas_service_name}-lb"
 
   # Mirrors the chart's nativelink.fullname helper, which drops the chart name
   # when the release name already contains it.
@@ -80,8 +90,11 @@ locals {
     cas_fs_upper       = local.cas_fs_upper
     cas_fs_upper_evict = local.cas_fs_upper_evict
 
-    cas_service_type        = var.cas_load_balancer == "none" ? "ClusterIP" : "LoadBalancer"
-    cas_service_annotations = local.cas_lb_annotations
+    max_action_timeout           = var.max_action_timeout
+    max_action_executing_timeout = var.max_action_timeout + 300
+
+    cas_service_type        = "ClusterIP"
+    cas_service_annotations = ""
   }
 
   # ── Feature interactions ──────────────────────────────────────────────────
@@ -116,7 +129,7 @@ locals {
 
   # Pure variable check (known at plan time) used by ingress-nginx source
   # ranges and cert-manager.
-  acme_requested   = var.features.ingress && var.ingress_acme_email != ""
+  acme_requested   = local.ingress_enabled && var.ingress_acme_email != ""
   acme_enabled     = local.ingress_enabled && var.ingress_acme_email != ""
   acme_issuer_name = "letsencrypt"
 
@@ -146,14 +159,13 @@ locals {
     feature_ingress            = local.ingress_enabled
     feature_oauth2             = local.oauth2_enabled
 
-    cas_replicas     = var.cas_replicas
+    cas_replicas     = local.cas_pvc_enabled ? 1 : var.cas_replicas
     cas_max_replicas = var.cas_max_replicas
     cas_pvc_enabled  = local.cas_pvc_enabled
 
     cas_ephemeral_request = local.cas_ephemeral_request
     cas_ephemeral_limit   = local.cas_ephemeral_limit
 
-    max_action_timeout  = var.max_action_timeout
     worker_mode         = var.worker_mode
     worker_init_tag     = var.worker_init_tag
     worker_max_replicas = var.worker_max_replicas
@@ -353,6 +365,11 @@ resource "helm_release" "nativelink" {
 
   lifecycle {
     precondition {
+      condition     = !local.oauth2_enabled || var.oauth2.redirect_url_base != "" || local.ingress_enabled
+      error_message = "oauth2 needs the UI's external URL: set oauth2.redirect_url_base, or turn on ingress with ingress_domain so it is derived from the ui. host."
+    }
+
+    precondition {
       condition     = !local.chart_is_oci || var.nativelink_license_token != ""
       error_message = "chart_source points at the license-gated registry (${var.chart_source}), so nativelink_license_token is required — even for tier \"mvp\", whose images are public but whose CHART is not. Either supply the token, or set chart_source to a local chart directory or .tgz."
     }
@@ -403,4 +420,43 @@ resource "aws_route53_record" "ingress_wildcard" {
   type    = "CNAME"
   ttl     = 300
   records = [local.ingress_lb_hostname]
+}
+
+resource "kubernetes_service_v1" "cas_lb" {
+  count = var.cas_load_balancer == "none" ? 0 : 1
+
+  metadata {
+    name      = local.cas_lb_service_name
+    namespace = kubernetes_namespace.this.metadata[0].name
+    annotations = merge(
+      local.lb_annotations[var.cas_load_balancer],
+      var.cas_load_balancer == "public" ? local.source_ranges_annotation : {},
+    )
+  }
+
+  spec {
+    type = "LoadBalancer"
+    selector = {
+      "app.kubernetes.io/component" = "cas"
+      "app.kubernetes.io/name"      = "nativelink"
+      "app.kubernetes.io/instance"  = var.helm_release_name
+    }
+
+    port {
+      name        = "grpc"
+      port        = 50051
+      target_port = 50051
+    }
+
+    dynamic "port" {
+      for_each = local.is_full ? [50081] : []
+      content {
+        name        = "bep"
+        port        = port.value
+        target_port = port.value
+      }
+    }
+  }
+
+  depends_on = [helm_release.nativelink]
 }

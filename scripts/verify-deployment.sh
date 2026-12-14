@@ -45,7 +45,7 @@ done < <("${KUBECTL[@]}" get pods --no-headers 2>/dev/null | awk '{print $1, $4}
 
 hdr "CAS reachable over gRPC"
 # An NLB publishes a DNS name, not an IP.
-CAS_IP="$("${KUBECTL[@]}" get svc -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.loadBalancer.ingress[0].hostname}{"\n"}{end}' 2>/dev/null | awk '/-cas /{print $2}')"
+CAS_IP="$("${KUBECTL[@]}" get svc -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.loadBalancer.ingress[0].hostname}{"\n"}{end}' 2>/dev/null | awk '/-cas-lb /{print $2}')"
 if [[ -n "$CAS_IP" ]]; then
   ok "CAS load balancer has an address: $CAS_IP"
   if command -v grpcurl >/dev/null 2>&1; then
@@ -63,7 +63,7 @@ hdr "S3 is actually being written"
 # A CAS whose IRSA role is wrong looks completely healthy until the first blob
 # reaches S3.
 if command -v aws >/dev/null 2>&1 && [[ -n "${S3_BUCKET:-}" ]]; then
-  n="$(aws s3api list-objects-v2 --bucket "$S3_BUCKET" --max-items 10 --query 'length(Contents || `[]`)' --output text 2>/dev/null || true)"
+  n="$(aws s3api list-objects-v2 --bucket "$S3_BUCKET" --max-keys 10 --no-paginate --query 'KeyCount' --output text 2>/dev/null || true)"
   if [[ "${n:-0}" =~ ^[0-9]+$ ]] && (( n > 0 )); then
     ok "bucket $S3_BUCKET holds objects (sampled $n)"
   else

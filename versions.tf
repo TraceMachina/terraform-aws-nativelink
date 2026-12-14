@@ -16,6 +16,10 @@ terraform {
       source  = "hashicorp/kubernetes"
       version = "~> 2.33"
     }
+    time = {
+      source  = "hashicorp/time"
+      version = ">= 0.9"
+    }
     random = {
       source  = "hashicorp/random"
       version = "~> 3.6"

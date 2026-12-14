@@ -23,11 +23,12 @@ locals {
 
   # Restrict ingress-nginx LoadBalancer source ranges when api_allowed_cidrs is
   # narrowed and ACME HTTP-01 is not open to the internet.
-  ingress_restrict_sources = (
-    !local.acme_requested
-    && length(var.api_allowed_cidrs) > 0
-    && !contains(var.api_allowed_cidrs, "0.0.0.0/0")
-  )
+  # A public ingress takes clients from api_allowed_cidrs only; an internal one
+  # is reachable from the VPC. ACME's port 80 is opened on its own below.
+  ingress_restrict_sources = var.ingress_load_balancer == "public" && length(var.api_allowed_cidrs) > 0
+
+  # A fixed NodePort for HTTP, so the ACME rule can open only that port.
+  ingress_http_node_port = 30080
 
   # A Network Load Balancer is L4 TCP pass-through, so gRPC and HTTP/2 survive
   # end to end. externalTrafficPolicy: Local preserves client source IPs for
@@ -39,11 +40,12 @@ locals {
           externalTrafficPolicy = "Local"
           annotations = merge(
             { "service.beta.kubernetes.io/aws-load-balancer-type" = "nlb" },
-            var.cas_load_balancer == "internal" ? {
+            var.ingress_load_balancer == "internal" ? {
               "service.beta.kubernetes.io/aws-load-balancer-internal" = "true"
             } : {},
           )
         },
+        local.acme_requested ? { nodePorts = { http = local.ingress_http_node_port } } : {},
         local.ingress_restrict_sources ? {
           loadBalancerSourceRanges = var.api_allowed_cidrs
         } : {},
@@ -223,7 +225,8 @@ resource "helm_release" "cluster_autoscaler" {
     }
   })]
 
-  depends_on = [aws_iam_role_policy.autoscaler]
+  # Its pod needs the node groups, or helm waits out its timeout for a node.
+  depends_on = [aws_iam_role_policy.autoscaler, module.eks]
 }
 
 # ── kube-prometheus-stack ────────────────────────────────────────────────────
@@ -260,6 +263,19 @@ resource "helm_release" "kube_prometheus_stack" {
 }
 
 # ── ingress-nginx ────────────────────────────────────────────────────────────
+
+# HTTP-01: Let's Encrypt validates from addresses it doesn't publish, so port 80
+# opens to everyone, on the HTTP NodePort only. 443 stays on api_allowed_cidrs.
+resource "aws_vpc_security_group_ingress_rule" "ingress_acme" {
+  count = local.acme_requested ? 1 : 0
+
+  security_group_id = module.eks.node_security_group_id
+  description       = "ACME HTTP-01 to the ingress controller"
+  ip_protocol       = "tcp"
+  from_port         = local.ingress_http_node_port
+  to_port           = local.ingress_http_node_port
+  cidr_ipv4         = "0.0.0.0/0"
+}
 
 resource "helm_release" "ingress_nginx" {
   count = local.addons.ingress_nginx ? 1 : 0

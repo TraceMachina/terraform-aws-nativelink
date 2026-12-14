@@ -1,4 +1,4 @@
-# NativeLink chart 1.8.4 (appVersion v1.9.3): full-feature deployment on EKS.
+# NativeLink chart 1.8.6 (appVersion v1.9.4): full-feature deployment on EKS.
 #
 # Everything in tier "mvp" plus the on-prem Web UI, self-service API, BEP ETL,
 # Redis / Postgres / MongoDB, S3 as the durable CAS backend,
@@ -166,7 +166,7 @@ ${cas_service_annotations}
       type: ClusterIP
       grpcPort: 50052
     defaultCpuCount: "1000"
-    maxActionExecutingTimeoutS: 3900
+    maxActionExecutingTimeoutS: ${max_action_executing_timeout}
     clientActionTimeoutS: 300
     maxJobRetries: 5
     retainCompletedForS: 120

@@ -32,8 +32,9 @@ locals {
   node_defaults = {
     ami_type        = "AL2023_x86_64_STANDARD"
     use_name_prefix = false
-    # IMDSv2 only; hop limit 2 so pods that need instance metadata reach it.
-    metadata_options = { http_endpoint = "enabled", http_tokens = "required", http_put_response_hop_limit = 2 }
+    # IMDSv2 only, hop limit 1: pods can't reach the node's metadata service, so
+    # a build can't take the node role. Everything that calls AWS uses IRSA.
+    metadata_options = { http_endpoint = "enabled", http_tokens = "required", http_put_response_hop_limit = 1 }
   }
 
   root_disk = { for pool, gbs in { system = var.system_pool.disk_gbs, workers = var.worker_pool.disk_gbs } : pool => {
@@ -222,4 +223,13 @@ resource "aws_autoscaling_group_tag" "worker_template" {
     value               = each.value
     propagate_at_launch = false
   }
+}
+
+# EKS takes a few seconds to honour a new access policy association. Without
+# this, the first Kubernetes call can be refused as the cluster creator.
+resource "time_sleep" "cluster_access" {
+  create_duration = "30s"
+  triggers        = { endpoint = module.eks.cluster_endpoint }
+
+  depends_on = [module.eks]
 }

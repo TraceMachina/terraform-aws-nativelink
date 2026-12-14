@@ -5,7 +5,24 @@ output "cluster_name" {
 
 output "cluster_endpoint" {
   description = "EKS API endpoint, for configuring the kubernetes and helm providers."
-  value       = module.eks.cluster_endpoint
+  # Through the wait in cluster.tf, so providers configured from it start after
+  # the cluster creator's access is in effect.
+  value = time_sleep.cluster_access.triggers["endpoint"]
+
+  precondition {
+    condition = length(var.api_allowed_cidrs) > 0 || !(
+      var.api_endpoint_is_public
+      || var.cas_load_balancer == "public"
+      || var.ui_load_balancer == "public"
+      || (var.features.ingress && var.ingress_load_balancer == "public")
+    )
+    error_message = "Set api_allowed_cidrs to the ranges that may reach the public EKS API endpoint and any public load balancer (CAS, UI, ingress), e.g. your office or VPN egress. [\"0.0.0.0/0\"] opens them to the internet; make the endpoint private and the load balancers internal to need none."
+  }
+
+  precondition {
+    condition     = var.ingress_acme_email == "" || (var.features.ingress && var.ingress_domain != "" && var.ingress_load_balancer == "public")
+    error_message = "ingress_acme_email needs features.ingress, an ingress_domain, and ingress_load_balancer = \"public\": Let's Encrypt has to reach the ingress on port 80."
+  }
 }
 
 output "cluster_certificate_authority_data" {
@@ -40,7 +57,7 @@ output "node_security_group_id" {
 
 output "cas_endpoint_command" {
   description = "Resolve the CAS address once the Network Load Balancer has provisioned."
-  value       = var.cas_load_balancer == "none" ? "kubectl -n ${var.kubernetes_namespace} port-forward svc/${local.cas_service_name} 50051:50051" : "kubectl -n ${var.kubernetes_namespace} get svc ${local.cas_service_name} -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'"
+  value       = var.cas_load_balancer == "none" ? "kubectl -n ${var.kubernetes_namespace} port-forward svc/${local.cas_service_name} 50051:50051" : "kubectl -n ${var.kubernetes_namespace} get svc ${local.cas_lb_service_name} -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'"
 }
 
 output "bazel_flags" {

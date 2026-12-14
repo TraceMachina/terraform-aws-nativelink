@@ -1,4 +1,4 @@
-# NativeLink chart 1.8.4 (appVersion v1.9.3): minimum viable pool on EKS.
+# NativeLink chart 1.8.6 (appVersion v1.9.4): minimum viable pool on EKS.
 #
 # CAS + RBE scheduler on the system node pool, ${worker_replicas} build workers
 # pinned one-per-node across the worker pool. Filesystem store on an EBS gp3
@@ -10,7 +10,7 @@
 
 image:
   repository: ghcr.io/tracemachina/nativelink
-  tag: "" # defaults to the chart appVersion (v1.9.3)
+  tag: "" # defaults to the chart appVersion (v1.9.4)
 
 # No gated images in this tier. The chart's default pull Secret name makes its
 # live-cluster check demand that Secret exist, and puts it on the CAS pod.
@@ -86,7 +86,7 @@ ${cas_service_annotations}
     defaultCpuCount: "1000"
     # Must stay above workers.maxActionTimeout so a legitimately long action is
     # not re-queued out from under a healthy worker.
-    maxActionExecutingTimeoutS: 3900
+    maxActionExecutingTimeoutS: ${max_action_executing_timeout}
 
   nodeSelector:
     nativelink.com/pool: system
@@ -95,7 +95,7 @@ ${cas_service_annotations}
 
 workers:
   casFsMaxBytes: 20G
-  maxActionTimeout: 3600
+  maxActionTimeout: ${max_action_timeout}
   maxInflightTasks: ${worker_max_inflight}
 
   grpc:

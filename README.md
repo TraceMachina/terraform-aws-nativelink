@@ -53,9 +53,10 @@ $(terraform output -raw kubeconfig_command)
   destroy.
 - A NativeLink Enterprise license token. The chart at
   `oci://helm.nativelink.dev/nativelink` needs it at both tiers, and tier
-  `full` also uses it to pull the license-gated images. To use a chart you
-  already have, set `chart_source` to its directory or `.tgz`.
-- Written against chart **1.8.4** (NativeLink **v1.9.3**).
+  `full` also uses it to pull the license-gated images. To install a chart
+  you've already pulled (for example, into an air-gapped network), set
+  `chart_source` to its directory or `.tgz`.
+- Written against chart **1.8.6** (NativeLink **v1.9.4**).
 
 ## Tiers
 
@@ -74,6 +75,10 @@ workers run under it.
 Load Balancer Controller is needed. An NLB has a DNS name rather than a fixed
 IP, so ingress needs `ingress_domain`, with `*.<domain>` pointing at the
 ingress NLB. Set `route53_zone_id` to have the module create that record.
+Load balancers are internal by default; a public one (`cas_load_balancer`,
+`ui_load_balancer` or `ingress_load_balancer`) accepts only
+`api_allowed_cidrs`. The CAS load balancer carries gRPC and BEP only, never the
+scheduler's worker API.
 
 **Pods use VPC addresses.** With the VPC CNI, pod traffic leaves from the
 private subnets, so anything NativeLink must reach should allow `vpc_cidr` or

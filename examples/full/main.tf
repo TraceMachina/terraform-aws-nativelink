@@ -55,4 +55,5 @@ module "nativelink" {
   # ingress_domain     = "nl.example.com"
   # route53_zone_id    = "Z0123456789ABCDEFGHIJ" # creates *.nl.example.com
   # ingress_acme_email = "platform@example.com"  # Let's Encrypt via cert-manager
+  # ingress_load_balancer = "public"            # needed for ACME
 }

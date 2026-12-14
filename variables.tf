@@ -90,9 +90,9 @@ variable "api_endpoint_is_public" {
 }
 
 variable "api_allowed_cidrs" {
-  description = "CIDRs allowed to reach the public EKS API endpoint and the ingress controller's load balancer. Narrow this to your office or VPN egress range."
+  description = "CIDRs allowed to reach the public EKS API endpoint and any public load balancer (CAS, UI, ingress), e.g. your office or VPN egress range. Required while any of those is public; [\"0.0.0.0/0\"] opens them to the internet and has to be asked for. Internal load balancers take clients from the VPC."
   type        = list(string)
-  default     = ["0.0.0.0/0"]
+  default     = []
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -218,9 +218,9 @@ variable "object_store_shards" {
 # ─────────────────────────────────────────────────────────────────────────────
 
 variable "chart_version" {
-  description = "Version of the NativeLink enterprise Helm chart. This module is written against 1.8.4 (NativeLink v1.9.3). Ignored when chart_source is a local path, where Chart.yaml decides."
+  description = "Version of the NativeLink enterprise Helm chart. This module is written against 1.8.6 (NativeLink v1.9.4). Ignored when chart_source is a local path, where Chart.yaml decides."
   type        = string
-  default     = "1.8.4"
+  default     = "1.8.6"
 }
 
 variable "chart_source" {
@@ -267,7 +267,7 @@ variable "nativelink_license_token" {
 }
 
 variable "nativelink_image_tag" {
-  description = "Overrides the NativeLink CAS/worker image tag. Empty uses the chart appVersion (v1.9.3 for chart 1.8.4)."
+  description = "Overrides the NativeLink CAS/worker image tag. Empty uses the chart appVersion (v1.9.4 for chart 1.8.6)."
   type        = string
   default     = ""
 }
@@ -499,7 +499,7 @@ variable "provisioner_workers" {
 }
 
 variable "worker_init_tag" {
-  description = "Optional override for nativelink-worker-init tag. Empty follows the chart appVersion (v1.9.3 for chart 1.8.4)."
+  description = "Optional override for nativelink-worker-init tag. Empty follows the chart appVersion (v1.9.4 for chart 1.8.6)."
   type        = string
   default     = ""
 }
@@ -534,8 +534,23 @@ variable "ingress_tls_secret_name" {
   default     = ""
 }
 
+variable "ingress_load_balancer" {
+  description = <<-EOT
+    The ingress controller's Network Load Balancer, which serves the cas., bes.
+    and ui. hosts: "internal" (reachable from the VPC) or "public" (clients
+    from api_allowed_cidrs only). ingress_acme_email needs "public".
+  EOT
+  type        = string
+  default     = "internal"
+
+  validation {
+    condition     = contains(["internal", "public"], var.ingress_load_balancer)
+    error_message = "ingress_load_balancer must be internal or public."
+  }
+}
+
 variable "ingress_acme_email" {
-  description = "Contact email for Let's Encrypt. Setting it installs cert-manager + a ClusterIssuer and opens port 80 to Internet for HTTP-01 validation."
+  description = "Contact email for Let's Encrypt. Setting it installs cert-manager and a ClusterIssuer, and opens the ingress's HTTP port to the internet for HTTP-01 validation; 443 stays on api_allowed_cidrs. Needs ingress_domain and ingress_load_balancer = \"public\"."
   type        = string
   default     = ""
 }
