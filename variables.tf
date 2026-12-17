@@ -61,7 +61,7 @@ variable "helm_release_name" {
 # ─────────────────────────────────────────────────────────────────────────────
 
 variable "vpc_cidr" {
-  description = "Address space for the VPC. Must not overlap any peered VPC, Transit Gateway attachment or on-prem network you intend to reach. Split into one /18 private subnet per zone (nodes and pods) and one /24 public subnet per zone (NAT and internet-facing load balancers)."
+  description = "Address space for the VPC. Must not overlap any peered VPC, Transit Gateway attachment or on-prem network you intend to reach. A /16 is split into one /18 private subnet per zone (nodes and pods) and one /24 public subnet per zone (NAT and internet-facing load balancers)."
   type        = string
   default     = "10.20.0.0/16"
 }
@@ -73,7 +73,7 @@ variable "availability_zones" {
 }
 
 variable "single_nat_gateway" {
-  description = "One NAT gateway for the whole VPC (cheaper) instead of one per zone (survives a zone outage). S3 traffic bypasses the NAT through a gateway endpoint either way."
+  description = "One NAT gateway for the whole VPC (cheaper) instead of one per zone (the other zones keep outbound access if one zone fails). S3 traffic bypasses the NAT through a gateway endpoint either way."
   type        = bool
   default     = true
 }
@@ -218,9 +218,9 @@ variable "object_store_shards" {
 # ─────────────────────────────────────────────────────────────────────────────
 
 variable "chart_version" {
-  description = "Version of the NativeLink enterprise Helm chart. This module is written against 1.8.6 (NativeLink v1.9.4). Ignored when chart_source is a local path, where Chart.yaml decides."
+  description = "Version of the NativeLink enterprise Helm chart. This module is written against 1.10.2 (NativeLink v1.10.2). Ignored when chart_source is a local path, where Chart.yaml decides."
   type        = string
-  default     = "1.8.6"
+  default     = "1.10.2"
 }
 
 variable "chart_source" {
@@ -267,7 +267,7 @@ variable "nativelink_license_token" {
 }
 
 variable "nativelink_image_tag" {
-  description = "Overrides the NativeLink CAS/worker image tag. Empty uses the chart appVersion (v1.9.4 for chart 1.8.6)."
+  description = "Overrides the NativeLink CAS/worker image tag. Empty uses the chart appVersion (v1.10.2 for chart 1.10.2)."
   type        = string
   default     = ""
 }
@@ -285,7 +285,7 @@ variable "worker_replicas_per_node" {
 }
 
 variable "storage_class_name" {
-  description = "Kubernetes StorageClass for CAS, Redis, Postgres, MongoDB and Prometheus PVCs. This module creates \"gp3\" (encrypted, EBS CSI) and makes it the default."
+  description = "Kubernetes StorageClass for CAS, Redis, Postgres and MongoDB PVCs. Prometheus always uses \"gp3\". This module creates \"gp3\" (encrypted, EBS CSI) and makes it the default."
   type        = string
   default     = "gp3"
 }
@@ -499,7 +499,7 @@ variable "provisioner_workers" {
 }
 
 variable "worker_init_tag" {
-  description = "Optional override for nativelink-worker-init tag. Empty follows the chart appVersion (v1.9.4 for chart 1.8.6)."
+  description = "Optional override for nativelink-worker-init tag. Empty follows the chart appVersion (v1.10.2 for chart 1.10.2)."
   type        = string
   default     = ""
 }

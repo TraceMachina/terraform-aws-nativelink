@@ -61,7 +61,7 @@ output "cas_endpoint_command" {
 }
 
 output "bazel_flags" {
-  description = "Flags pointing Bazel at this deployment. Substitute the CAS load balancer hostname for CAS_HOST (and UI_HOST in tier \"full\"). In tier \"full\" every action must name a container-image: the worker provisioner launches that image, and an action without one is never run."
+  description = "Flags pointing Bazel at this deployment. Substitute the CAS load balancer hostname for CAS_HOST (and UI_HOST in tier \"full\"). In tier \"full\" with worker_mode = \"provisioner\" every action must name a container-image: the worker provisioner launches that image, and an action without one is never run."
   value = local.is_full ? join(" ", [
     "--remote_cache=grpc://CAS_HOST:50051",
     "--remote_executor=grpc://CAS_HOST:50051",
@@ -93,7 +93,7 @@ output "ingress_lb_hostname" {
 
 output "ui_endpoint_command" {
   description = "Resolve the Web UI address (tier \"full\")."
-  value       = local.is_full ? (var.ui_load_balancer == "none" ? "kubectl -n ${var.kubernetes_namespace} port-forward svc/${var.helm_release_name}-ui-onprem 8080:80" : "kubectl -n ${var.kubernetes_namespace} get svc ${var.helm_release_name}-ui-onprem -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'") : null
+  value       = local.is_full ? (var.ui_load_balancer == "none" ? "kubectl -n ${var.kubernetes_namespace} port-forward svc/${local.chart_fullname}-ui-onprem 8080:80" : "kubectl -n ${var.kubernetes_namespace} get svc ${local.chart_fullname}-ui-onprem -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'") : null
 }
 
 output "feature_summary" {

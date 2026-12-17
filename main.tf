@@ -67,9 +67,8 @@ locals {
 
   # Mirrors the chart's nativelink.fullname helper, which drops the chart name
   # when the release name already contains it.
-  cas_service_name = format("%s-cas", length(regexall("nativelink", var.helm_release_name)) > 0
-    ? var.helm_release_name
-  : format("%s-nativelink", var.helm_release_name))
+  chart_fullname   = length(regexall("nativelink", var.helm_release_name)) > 0 ? var.helm_release_name : "${var.helm_release_name}-nativelink"
+  cas_service_name = "${local.chart_fullname}-cas"
 
   common_values = {
     cas_service_name       = local.cas_service_name

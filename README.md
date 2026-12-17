@@ -16,7 +16,18 @@ a remote build cache and remote execution service, on Amazon EKS. It creates:
 - The AWS CLI, signed in to the account to deploy into. Terraform's
   `kubernetes` and `helm` providers authenticate with `aws eks get-token`, and
   the module deletes leftover EBS volumes with it on destroy. If you use a
-  named profile, also set the module's `aws_profile`.
+  named profile, `export AWS_PROFILE=<name>` before running Terraform. Setting
+  the module's `aws_profile` as well adds `--profile` to the printed
+  `kubeconfig_command`.
+- Room for the defaults in the account and region: 28 on-demand standard vCPUs
+  (three m6i.xlarge system nodes and two m6id.2xlarge workers) and one more VPC.
+  New accounts and unused regions often allow only 16 vCPUs and 5 VPCs, and
+  hitting either fails partway through the apply. Check the vCPU limit with:
+
+  ```sh
+  aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A --region <region> --query Quota.Value
+  ```
+
 - `kubectl`, to check the deployment and reach it.
 - A NativeLink Enterprise license token. Both tiers need it to pull the chart,
   and tier `full` also pulls license-gated images with it.
@@ -30,8 +41,12 @@ folder has more.
 ```hcl
 # The kubernetes and helm providers must point at the cluster the module
 # creates, like the following. Both get a token from the AWS CLI.
-provider "aws" {
+locals {
   region = "us-east-2"
+}
+
+provider "aws" {
+  region = local.region
 }
 
 provider "kubernetes" {
@@ -41,7 +56,7 @@ provider "kubernetes" {
   exec {
     api_version = "client.authentication.k8s.io/v1beta1"
     command     = "aws"
-    args        = ["eks", "get-token", "--cluster-name", module.nativelink.cluster_name, "--region", "us-east-2", "--output", "json"]
+    args        = ["eks", "get-token", "--cluster-name", module.nativelink.cluster_name, "--region", local.region, "--output", "json"]
   }
 }
 
@@ -53,7 +68,7 @@ provider "helm" {
     exec {
       api_version = "client.authentication.k8s.io/v1beta1"
       command     = "aws"
-      args        = ["eks", "get-token", "--cluster-name", module.nativelink.cluster_name, "--region", "us-east-2", "--output", "json"]
+      args        = ["eks", "get-token", "--cluster-name", module.nativelink.cluster_name, "--region", local.region, "--output", "json"]
     }
   }
 }
@@ -63,8 +78,13 @@ module "nativelink" {
   version = "~> 0.1"
 
   tier                     = "mvp"
-  api_allowed_cidrs        = ["203.0.113.0/24"] # your office or VPN egress
+  api_allowed_cidrs        = var.api_allowed_cidrs
   nativelink_license_token = var.nativelink_license_token
+}
+
+variable "api_allowed_cidrs" {
+  description = "Public CIDRs that may reach the cluster API: your IP as a /32, or your office or VPN egress range."
+  type        = list(string)
 }
 
 variable "nativelink_license_token" {
@@ -85,6 +105,9 @@ Then deploy. The first apply takes about 20 minutes:
 
 ```sh
 export TF_VAR_nativelink_license_token="..."
+# Your public IPv4 address, which https://ipinfo.io/ip also shows in a browser.
+# Use your office or VPN egress range instead if you have one.
+export TF_VAR_api_allowed_cidrs="[\"$(curl -4 -s https://ipinfo.io/ip)/32\"]"
 terraform init
 terraform apply
 ```
@@ -134,6 +157,19 @@ For tier `full`, set `tier = "full"`. Its `bazel_flags` also send build events (
 UI (`UI_HOST`, from `ui_endpoint_command`) and name the worker image each
 action runs in (`container-image`).
 
+To move an `mvp` install to `full`, change `tier`, then replace the Helm
+release (`nativelink` is the module block's name in the Usage example):
+
+```sh
+terraform apply -replace=module.nativelink.helm_release.nativelink
+```
+
+A plain `terraform apply` fails with `PASSWORDS ERROR`: the chart's MongoDB
+creates its password only on a first install, and moving to `full` adds it to a
+release that already exists. The replace uninstalls the release and installs it
+again, so builds stop for a few minutes, the CAS load balancer can get a new
+address, and the `mvp` cache is lost. The cluster and its nodes stay.
+
 The [examples](https://github.com/TraceMachina/terraform-aws-nativelink/tree/main/examples)
 show both tiers with explicit node sizes:
 [`mvp`](https://github.com/TraceMachina/terraform-aws-nativelink/tree/main/examples/mvp) and
@@ -151,8 +187,9 @@ IP, so ingress needs `ingress_domain`, with `*.<domain>` pointing at the
 ingress NLB. Set `route53_zone_id` to have the module create that record.
 Load balancers are internal by default; a public one (`cas_load_balancer`,
 `ui_load_balancer` or `ingress_load_balancer`) accepts only
-`api_allowed_cidrs`. The CAS load balancer carries gRPC and BEP only, never the
-scheduler's worker API.
+`api_allowed_cidrs`. The exception is `ingress_acme_email`, which opens the
+ingress's HTTP port to everyone for Let's Encrypt. The CAS load balancer
+carries gRPC and BEP only, never the scheduler's worker API.
 
 **Pods use VPC addresses.** With the VPC CNI, pod traffic leaves from the
 private subnets, so anything NativeLink must reach should allow `vpc_cidr` or
@@ -163,9 +200,10 @@ the `node_security_group_id` output.
 kubelet's storage, so build trees never touch EBS. Worker CPU, memory and
 scratch sizes are derived from the instance type.
 
-**Air-gapped installs.** To install a chart you've already pulled, set
-`chart_source` to its directory or `.tgz`. The module is written against chart
-**1.8.6** (NativeLink **v1.9.4**); `chart_version` selects another.
+**Chart source and version.** To install from a chart you've already
+downloaded, set `chart_source` to its directory or `.tgz`. The module is
+written against chart **1.10.2** (NativeLink **v1.10.2**); `chart_version`
+selects another.
 
 ## Removing it
 

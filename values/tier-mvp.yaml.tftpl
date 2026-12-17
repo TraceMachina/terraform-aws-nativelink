@@ -1,4 +1,4 @@
-# NativeLink chart 1.8.6 (appVersion v1.9.4): minimum viable pool on EKS.
+# NativeLink chart 1.10.2 (appVersion v1.10.2): minimum viable pool on EKS.
 #
 # CAS + RBE scheduler on the system node pool, ${worker_replicas} build workers
 # pinned one-per-node across the worker pool. Filesystem store on an EBS gp3
@@ -10,7 +10,7 @@
 
 image:
   repository: ghcr.io/tracemachina/nativelink
-  tag: "" # defaults to the chart appVersion (v1.9.4)
+  tag: "" # defaults to the chart appVersion (v1.10.2)
 
 # No gated images in this tier. The chart's default pull Secret name makes its
 # live-cluster check demand that Secret exist, and puts it on the CAS pod.

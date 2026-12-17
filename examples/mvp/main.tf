@@ -3,7 +3,8 @@
 # this tier runs is public; the license token is still needed to pull the chart.
 
 module "nativelink" {
-  source = "../.."
+  source  = "TraceMachina/nativelink/aws"
+  version = "~> 0.1"
 
   tier              = "mvp"
   aws_profile       = var.aws_profile

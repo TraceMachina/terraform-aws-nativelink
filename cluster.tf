@@ -7,7 +7,7 @@ data "aws_ec2_instance_type" "worker" {
 }
 
 locals {
-  # Worker pod sizing in nativelink.tf reads these, so the instance type is
+  # Worker pod sizing in main.tf reads these, so the instance type is
   # the one source of truth for vCPUs, memory and scratch disk.
   worker_vcpus      = data.aws_ec2_instance_type.worker.default_vcpus
   worker_memory_gbs = floor(data.aws_ec2_instance_type.worker.memory_size / 1024)

@@ -3,7 +3,8 @@
 # backend, reached through IRSA with no access keys.
 
 module "nativelink" {
-  source = "../.."
+  source  = "TraceMachina/nativelink/aws"
+  version = "~> 0.1"
 
   tier              = "full"
   name_prefix       = "nativelink"
@@ -12,7 +13,8 @@ module "nativelink" {
 
   nativelink_license_token = var.nativelink_license_token
 
-  # One NAT gateway per zone survives a zone outage; one for the VPC is cheaper.
+  # One NAT gateway per zone keeps outbound access in the other zones if one
+  # zone fails; one for the VPC is cheaper.
   single_nat_gateway = false
 
   # Extra cluster admins beyond whoever runs the first apply.
