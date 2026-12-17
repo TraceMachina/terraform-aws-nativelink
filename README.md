@@ -10,53 +10,118 @@ a remote build cache and remote execution service, on Amazon EKS. It creates:
 - an S3 bucket for the cache, reached through IRSA (tier `full`)
 - the NativeLink Enterprise Helm chart
 
+## Before you start
+
+- Terraform 1.7 or later.
+- The AWS CLI, signed in to the account to deploy into. Terraform's
+  `kubernetes` and `helm` providers authenticate with `aws eks get-token`, and
+  the module deletes leftover EBS volumes with it on destroy. If you use a
+  named profile, also set the module's `aws_profile`.
+- `kubectl`, to check the deployment and reach it.
+- A NativeLink Enterprise license token. Both tiers need it to pull the chart,
+  and tier `full` also pulls license-gated images with it.
+
 ## Usage
 
+Simple usage is as follows. The
+[examples](https://github.com/TraceMachina/terraform-aws-nativelink/tree/main/examples)
+folder has more.
+
 ```hcl
+# The kubernetes and helm providers must point at the cluster the module
+# creates, like the following. Both get a token from the AWS CLI.
+provider "aws" {
+  region = "us-east-2"
+}
+
+provider "kubernetes" {
+  host                   = module.nativelink.cluster_endpoint
+  cluster_ca_certificate = base64decode(module.nativelink.cluster_certificate_authority_data)
+
+  exec {
+    api_version = "client.authentication.k8s.io/v1beta1"
+    command     = "aws"
+    args        = ["eks", "get-token", "--cluster-name", module.nativelink.cluster_name, "--region", "us-east-2", "--output", "json"]
+  }
+}
+
+provider "helm" {
+  kubernetes {
+    host                   = module.nativelink.cluster_endpoint
+    cluster_ca_certificate = base64decode(module.nativelink.cluster_certificate_authority_data)
+
+    exec {
+      api_version = "client.authentication.k8s.io/v1beta1"
+      command     = "aws"
+      args        = ["eks", "get-token", "--cluster-name", module.nativelink.cluster_name, "--region", "us-east-2", "--output", "json"]
+    }
+  }
+}
+
 module "nativelink" {
   source  = "TraceMachina/nativelink/aws"
   version = "~> 0.1"
 
   tier                     = "mvp"
-  api_allowed_cidrs        = ["203.0.113.0/24"]
+  api_allowed_cidrs        = ["203.0.113.0/24"] # your office or VPN egress
   nativelink_license_token = var.nativelink_license_token
+}
+
+variable "nativelink_license_token" {
+  sensitive = true
 }
 ```
 
-The module doesn't configure providers. Configure `aws` for the region to
-deploy into, and point `kubernetes` and `helm` at the cluster through the
-module's `cluster_name`, `cluster_endpoint` and
-`cluster_certificate_authority_data` outputs. The examples show the full setup:
+To read the module's outputs from the shell, as the steps below do, export the
+ones you need from your configuration too:
 
-| Example                          | What it deploys                                                                           |
-| -------------------------------- | ----------------------------------------------------------------------------------------- |
-| [`examples/mvp`](examples/mvp)   | The cache and scheduler, plus two build workers. Every image it runs is public.           |
-| [`examples/full`](examples/full) | Adds the Web UI, self-service API, build event processing, the worker provisioner and S3. |
+```hcl
+output "kubeconfig_command" { value = module.nativelink.kubeconfig_command }
+output "cas_endpoint_command" { value = module.nativelink.cas_endpoint_command }
+output "bazel_flags" { value = module.nativelink.bazel_flags }
+```
 
-To run one:
+Then deploy. The first apply takes about 20 minutes:
 
 ```sh
-cd examples/mvp
-cp terraform.tfvars.example terraform.tfvars   # set region and CIDRs
 export TF_VAR_nativelink_license_token="..."
 terraform init
 terraform apply
-$(terraform output -raw kubeconfig_command)
-../../scripts/verify-deployment.sh
 ```
 
-## Requirements
+Check that everything came up:
 
-- Terraform 1.7 or later, and the AWS CLI on the machine that runs it:
-  the examples' `kubernetes` and `helm` providers authenticate with
-  `aws eks get-token`, and the module deletes leftover EBS volumes with it on
-  destroy.
-- A NativeLink Enterprise license token. The chart at
-  `oci://helm.nativelink.dev/nativelink` needs it at both tiers, and tier
-  `full` also uses it to pull the license-gated images. To install a chart
-  you've already pulled (for example, into an air-gapped network), set
-  `chart_source` to its directory or `.tgz`.
-- Written against chart **1.8.6** (NativeLink **v1.9.4**).
+```sh
+$(terraform output -raw kubeconfig_command)
+bash .terraform/modules/nativelink/scripts/verify-deployment.sh
+```
+
+## Point a build at it
+
+The CAS load balancer is internal by default. From a machine in the VPC, or
+one routed into it, `terraform output -raw cas_endpoint_command` prints a
+command that returns its address. From anywhere else, forward the port through
+the Kubernetes API:
+
+```sh
+kubectl -n nativelink port-forward svc/nativelink-cas 50051:50051
+```
+
+Then run a build against it:
+
+```sh
+bazel build //... \
+  --remote_executor=grpc://localhost:50051 \
+  --remote_cache=grpc://localhost:50051 \
+  --remote_instance_name=main
+```
+
+`terraform output bazel_flags` prints the same flags with `CAS_HOST` in place
+of the address. Workers run `worker_image`, `buildpack-deps:bookworm` unless you
+set it, so replace it with an image that carries your toolchain.
+
+To reach the CAS without a port-forward, set `cas_load_balancer = "public"`.
+It still accepts only `api_allowed_cidrs`.
 
 ## Tiers
 
@@ -64,6 +129,15 @@ $(terraform output -raw kubeconfig_command)
   and the CAS on an EBS `gp3` volume.
 - **`full`:** adds the Web UI, self-service API, BEP processing, Redis,
   Postgres and MongoDB, the worker provisioner, and S3 as the durable CAS.
+
+For tier `full`, set `tier = "full"`. Its `bazel_flags` also send build events (`--bes_backend`), link results in the
+UI (`UI_HOST`, from `ui_endpoint_command`) and name the worker image each
+action runs in (`container-image`).
+
+The [examples](https://github.com/TraceMachina/terraform-aws-nativelink/tree/main/examples)
+show both tiers with explicit node sizes:
+[`mvp`](https://github.com/TraceMachina/terraform-aws-nativelink/tree/main/examples/mvp) and
+[`full`](https://github.com/TraceMachina/terraform-aws-nativelink/tree/main/examples/full).
 
 ## Good to know
 
@@ -89,8 +163,14 @@ the `node_security_group_id` output.
 kubelet's storage, so build trees never touch EBS. Worker CPU, memory and
 scratch sizes are derived from the instance type.
 
-**Tier `full` workers take their image from each action.** Clients must send
-the `container-image` platform property; the `bazel_flags` output includes it.
+**Air-gapped installs.** To install a chart you've already pulled, set
+`chart_source` to its directory or `.tgz`. The module is written against chart
+**1.8.6** (NativeLink **v1.9.4**); `chart_version` selects another.
+
+## Removing it
+
+`terraform destroy` removes everything the module created, including the S3
+bucket and the cache in it.
 
 ## Contributing
 
@@ -100,5 +180,5 @@ would overwrite them. To report a problem or suggest a change, open an issue.
 
 ## License
 
-Apache 2.0. See [LICENSE](LICENSE). The NativeLink Enterprise chart and images
-are licensed separately.
+Apache 2.0. See [LICENSE](https://github.com/TraceMachina/terraform-aws-nativelink/blob/main/LICENSE).
+The NativeLink Enterprise chart and images are licensed separately.

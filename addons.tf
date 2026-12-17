@@ -62,6 +62,11 @@ locals {
         "grpc-send-timeout"         = "3600"
         "use-http2"                 = "true"
         "allow-snippet-annotations" = "true"
+        # Bazel sends its request metadata in a header with dots in its name,
+        # which nginx drops by default; NativeLink then cannot tell which build
+        # or target an action belongs to. It also passes names with underscores,
+        # for every Ingress here: give other applications a controller of their own.
+        "ignore-invalid-headers" = "false"
       }
 
       admissionWebhooks = { enabled = true }
