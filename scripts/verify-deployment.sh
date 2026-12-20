@@ -32,16 +32,19 @@ else
   bad "pods not running:"; printf '        %s\n' $notready
 fi
 
-# CAS and the provisioner restarting ~3x on a cold cluster is a known Redis DNS
-# race and is benign; anything still climbing minutes later is not.
+# CAS and the provisioner restarting a few times on a cold cluster is a known
+# Redis DNS race and is benign (slow volume attach can stretch it to ~5);
+# anything still climbing minutes later is not.
+restarted=0
 while read -r name restarts; do
   [[ -z "$name" ]] && continue
+  (( restarts > 0 )) && restarted=1
   if   (( restarts == 0 )); then :
-  elif (( restarts <= 3 )); then note "$name restarted ${restarts}x (cold-start Redis DNS race is expected here)"
+  elif (( restarts <= 5 )); then note "$name restarted ${restarts}x (cold-start Redis DNS race is expected here)"
   else bad "$name restarted ${restarts}x — not a cold-start race"
   fi
 done < <("${KUBECTL[@]}" get pods --no-headers 2>/dev/null | awk '{print $1, $4}')
-(( warn == 0 )) && ok "no pod restarts"
+(( restarted == 0 )) && ok "no pod restarts"
 
 hdr "CAS reachable over gRPC"
 # An NLB publishes a DNS name, not an IP.
@@ -153,7 +156,7 @@ if [[ -n "$hpa" ]]; then
   if grep -q "<unknown>" <<<"$hpa"; then
     bad "HPA targets read <unknown> — metrics-server is not serving metrics.k8s.io (cluster_addons.metrics_server off?)"
   else
-    ok "HPA has live metrics: $(awk '{print $1" "$3}' <<<"$hpa" | tr '\n' ' ')"
+    ok "HPA has live metrics: $(awk '{print $1}' <<<"$hpa" | tr '\n' ' ')"
   fi
 else
   note "no HPA objects"

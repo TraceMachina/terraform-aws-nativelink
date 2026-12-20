@@ -7,6 +7,8 @@ a remote build cache and remote execution service, on Amazon EKS. It creates:
 - an EKS cluster with a system node group and a build-worker node group
 - the EBS CSI driver with an encrypted `gp3` default StorageClass,
   metrics-server and, when worker autoscaling is on, the cluster autoscaler
+- ingress-nginx and kube-prometheus-stack with Grafana, in both tiers
+  (`cluster_addons` turns them off)
 - an S3 bucket for the cache, reached through IRSA (tier `full`)
 - the NativeLink Enterprise Helm chart
 
@@ -99,6 +101,8 @@ ones you need from your configuration too:
 output "kubeconfig_command" { value = module.nativelink.kubeconfig_command }
 output "cas_endpoint_command" { value = module.nativelink.cas_endpoint_command }
 output "bazel_flags" { value = module.nativelink.bazel_flags }
+output "ui_endpoint_command" { value = module.nativelink.ui_endpoint_command }
+output "s3" { value = module.nativelink.s3 }
 ```
 
 Then deploy. The first apply takes about 20 minutes:
@@ -112,12 +116,30 @@ terraform init
 terraform apply
 ```
 
+If your network leaves through more than one public address, list each of
+them, or use the egress range. When the cluster API refuses the address in
+use, Helm waits up to 15 minutes and then fails with `Kubernetes cluster
+unreachable`; add the address and run `terraform apply` again.
+
 Check that everything came up:
 
 ```sh
 $(terraform output -raw kubeconfig_command)
 bash .terraform/modules/nativelink/scripts/verify-deployment.sh
 ```
+
+The first command merges the cluster into your kubeconfig and makes it the
+current context. In tier `full`, pass the script the bucket as well, so it
+checks that the cache is being written:
+
+```sh
+S3_BUCKET=$(terraform output -json s3 | jq -r .bucket) \
+  bash .terraform/modules/nativelink/scripts/verify-deployment.sh
+```
+
+If `terraform apply` or `terraform destroy` stops on a Kubernetes API error,
+such as `the server is currently unable to handle the request` or `context
+deadline exceeded`, run it again: it carries on from where it stopped.
 
 ## Point a build at it
 
@@ -138,6 +160,12 @@ bazel build //... \
   --remote_cache=grpc://localhost:50051 \
   --remote_instance_name=main
 ```
+
+In tier `full`, also forward `50081:50081`, which carries build events, and
+add `--bes_backend=grpc://localhost:50081` and the `container-image` flag from
+`bazel_flags`. The worker provisioner starts the image each action names, so
+an action without one never runs. Tier `mvp` has no build-events port, and
+kubectl refuses the whole port-forward if you name it.
 
 `terraform output bazel_flags` prints the same flags with `CAS_HOST` in place
 of the address. Workers run `worker_image`, `buildpack-deps:bookworm` unless you
